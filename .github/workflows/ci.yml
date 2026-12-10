@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 with uv
+        uses: oven-sh/setup-uv@v2
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies (locked, all groups)
+        run: uv sync --locked --all-groups
+
+      - name: Run complete regression suite
+        run: uv run pytest propulsiontwin/ test_pycycle_balanced.py test_scaling.py -q
+
+  build-and-verify-wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 with uv
+        uses: oven-sh/setup-uv@v2
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies (locked, all groups)
+        run: uv sync --locked --all-groups
+
+      - name: Install build backend
+        run: uv pip install build
+
+      - name: Build wheel and source distribution
+        run: python -m build
+
+      - name: List wheel contents
+        run: python -c "import zipfile; z = zipfile.ZipFile('dist/propulsiontwin-0.1.0-py3-none-any.whl'); [print(n) for n in sorted(z.namelist())]"
+
+      - name: Verify excluded scripts absent from wheel
+        run: |
+          for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
+            if unzip -l dist/propulsiontwin-0.1.0-py3-none-any.whl | grep -q "/${f}$\|/${f} "; then
+              echo "ERROR: Excluded file found in wheel: $f"
+              exit 1
+            fi
+          done
+          echo "OK: No excluded diagnostic scripts in wheel"
+
+      - name: Verify excluded scripts absent from sdist
+        run: |
+          for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
+            if tar -tzf dist/propulsiontwin-0.1.0.tar.gz | grep -q "/${f}$\|/${f} "; then
+              echo "ERROR: Excluded file found in sdist: $f"
+              exit 1
+            fi
+          done
+          echo "OK: No excluded diagnostic scripts in sdist"
+
+      - name: Install wheel in isolated environment
+        run: |
+          uv venv /tmp/propulsiontwin-ci --python 3.12
+          /tmp/propulsiontwin-ci/bin/uv pip install dist/propulsiontwin-0.1.0-py3-none-any.whl
+
+      - name: Run CLI smoke tests outside repository directory
+        working-directory: /tmp
+        run: |
+          /tmp/propulsiontwin-ci/bin/python -m propulsiontwin.optimization.cli --help
+          /tmp/propulsiontwin-ci/bin/python -m propulsiontwin.mapped_engine.cli --help
+          /tmp/propulsiontwin-ci/bin/python -m propulsiontwin.transient.cli --help
+          /tmp/propulsiontwin-ci/bin/python -m propulsiontwin.ml.cli --help
+          /tmp/propulsiontwin-ci/bin/python -m propulsiontwin.active_learning.cli --help

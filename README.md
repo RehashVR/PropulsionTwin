@@ -68,8 +68,7 @@ python -m propulsiontwin.mapped_engine.cli design-point \
 ```bash
 python -m propulsiontwin.mapped_engine.cli off-design \
     --mach 0.8 --altitude 10000 \
-    --pr-compressor 13.5 --t3-target 1600 \
-    --eta-c 0.85 --eta-t 0.86 --eta-mech 0.99 \
+    --t4-override 1600 \
     --w-air-guess 20.0 --N-guess 10000 \
     --design-result results/design_point.json \
     --output results/off_design.json
@@ -133,7 +132,6 @@ python -m propulsiontwin.ml.cli predict \
 ```bash
 python -m propulsiontwin.optimization.cli optimize \
     --output results/optimization \
-    --throttle-initial 0.3 --throttle-final 1.0 \
     --n-trials 500 --n-verification 120 \
     --pr-min 8.0 --pr-max 18.0 \
     --t3-min 1200 --t3-max 1800 \
@@ -150,7 +148,6 @@ propulsiontwin/
 ├── thermo.py                # Thermodynamic property models
 ├── components.py            # Component-level models (compressor, turbine, etc.)
 ├── cycle.py                 # Core cycle model
-├── cycle_original.py        # Original cycle implementation
 ├── performance.py           # Performance analysis
 ├── performance_analysis.py  # Performance analysis utilities
 ├── stations.py              # Engine station definitions
@@ -198,7 +195,7 @@ propulsiontwin/
 │   ├── cli.py               # CLI interface
 │   ├── limits.py            # Operating limits
 │   ├── constraints.py       # Constraint evaluation
-│   ├── envelope.py          & # Operability envelope
+│   ├── envelope.py          # Operability envelope
 │   ├── control.py           # Fuel control
 │   ├── thrust_tracking.py   # Thrust tracking
 │   ├── persistence.py       # Persistence
