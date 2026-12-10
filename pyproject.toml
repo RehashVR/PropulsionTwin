@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "propulsiontwin"
+version = "0.1.0"
+description = "AI-assisted aircraft propulsion design, thermodynamic simulation, performance analysis and optimization platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "openmdao==3.45.2",
+    "om-pycycle @ git+https://github.com/OpenMDAO/pyCycle@ee7e16126a7a54b5fe35292c53b7eb4e9572620b",
+    "numpy>=2.0,!=2.4.0,<2.8",
+    "scipy>=1.13",
+    "scikit-learn>=1.1.0",
+    "optuna>=3.0.0",
+    "plotly>=5.0.0",
+    "mcp>=2.3.0,<3.0.0",
+    "pandas>=3.1.2",
+    "joblib>=1.6.0",
+]
+
+[tool.uv]
+exclude-newer = "2026-12-01"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["propulsiontwin", "propulsiontwin.*"]
+namespaces = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]

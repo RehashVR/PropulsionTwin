@@ -1,0 +1,61 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+.env
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Generated output directories
+results/
+
+# Debug and diagnostic outputs
+debug_*_out/
+diagnostic*_out/
+diag_openmdao_out/
+problem*_out/
+pycycle_balanced*_out/
+run_closure*_out/
+test_balance_fix_out/
+test_pycycle_balanced_out/
+validate_fix_out/
+__main__*_out/
+
+# Temporary output files
+baseline_out.txt
+debug_out*.txt
+err.txt
+evidence_err.txt
+final_reg_test.txt
+full_test*.txt
+test_out.txt
+test_results*.txt
+train_out*.txt
+uv_sync_out.txt
+verify_output.txt
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Package-local debugging and captured outputs
+/propulsiontwin/check_swc.py
+/propulsiontwin/cycle_original.py
+/propulsiontwin/final_verification.txt
+/propulsiontwin/full_suite.txt
+/propulsiontwin/ncp01_result.txt
+/propulsiontwin/sls_test.txt
+/propulsiontwin/verification/compare_with_pytwin.py
+
+.local-diagnostics/
