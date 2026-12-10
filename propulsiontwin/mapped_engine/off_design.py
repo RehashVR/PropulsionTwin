@@ -376,8 +376,10 @@ class OffDesignEngine:
                 if z1 * z2 < 0:
                     # Prefer brentq for full precision when the residual
                     # function is defined and continuous throughout the
-                    # bracket. Fall back to feasibility-aware bisection only
-                    # if brentq hits an infeasible intermediate speed.
+                    # bracket. Fall back to feasibility-aware interval
+                    # refinement only if brentq hits an infeasible
+                    # intermediate speed (platform-dependent numerical
+                    # noise can make some shaft speeds infeasible).
                     try:
                         def _z(NN):
                             zz, _, _, reason_z = nozzle_residual_at_N(NN)
@@ -388,46 +390,67 @@ class OffDesignEngine:
                             return zz
                         N_solved = brentq(_z, N1, N2, xtol=1e-3, rtol=1e-10, maxiter=40)
                     except ValueError:
-                        # Infeasible intermediate shaft speed: bisection that
-                        # only evaluates at feasible points, using actual
-                        # residuals at actual shaft speeds.
-                        def _bisect_nozzle_root(f, a, b, fa, fb, maxiter):
-                            for _ in range(maxiter):
-                                mid = 0.5 * (a + b)
-                                zz, _, _, reason = f(mid)
-                                if zz is None:
-                                    found = False
-                                    for step in (0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0):
-                                        for direction in (1, -1):
-                                            test_pt = mid + direction * step
-                                            if a < test_pt < b:
-                                                zz_test, _, _, reason_test = f(test_pt)
-                                                if zz_test is not None:
-                                                    zz = zz_test
-                                                    mid = test_pt
-                                                    found = True
-                                                    break
-                                        if found:
-                                            break
-                                    if not found:
-                                        return None, None, (
-                                            f'infeasible gap at N={mid:.1f} rpm'
-                                        )
-                                if fa * zz <= 0:
-                                    b = mid
-                                    fb = zz
-                                else:
-                                    a = mid
-                                    fa = zz
-                            return 0.5 * (a + b), None, 'max iterations'
+                        # Platform-dependent numerical noise can make some
+                        # intermediate shaft speeds infeasible. Identify
+                        # connected feasible intervals within [N1, N2] by
+                        # scanning at fine resolution, then apply brentq
+                        # only within the sub-interval that has a sign
+                        # change using actual residuals.
+                        fine_N = np.arange(N1, N2 + 0.05, 0.1)
+                        fine_scan = []
 
-                        N_root, z_root, reason = _bisect_nozzle_root(
-                            nozzle_residual_at_N, N1, N2, z1, z2, maxiter=60,
-                        )
-                        if N_root is not None:
-                            N_solved = N_root
+                        for NN in fine_N:
+                            NN = float(NN)
+                            zz, _, _, _ = nozzle_residual_at_N(NN)
+
+                            if zz is None or not np.isfinite(zz):
+                                fine_scan.append((NN, None))
+                            else:
+                                fine_scan.append((NN, float(zz)))
+
+                        N_sub_solved = None
+
+                        # Only inspect adjacent points in the original scan.
+                        # Never bridge a sampled infeasible shaft speed.
+                        for (Na, za), (Nb, zb) in zip(
+                            fine_scan, fine_scan[1:]
+                        ):
+                            if za is None or zb is None:
+                                continue
+
+                            if za * zb >= 0:
+                                continue
+
+                            def _z_sub(NN):
+                                zz_sub, _, _, reason_sub = nozzle_residual_at_N(NN)
+
+                                if zz_sub is None or not np.isfinite(zz_sub):
+                                    raise ValueError(
+                                        f"Infeasible shaft speed N={NN:.4f}: "
+                                        f"{reason_sub}"
+                                    )
+
+                                return float(zz_sub)
+
+                            try:
+                                N_sub_solved = brentq(
+                                    _z_sub,
+                                    Na,
+                                    Nb,
+                                    xtol=1e-3,
+                                    rtol=1e-10,
+                                    maxiter=40,
+                                )
+                                break
+
+                            except ValueError:
+                                continue
+
+                        if N_sub_solved is not None:
+                            N_solved = N_sub_solved
                         else:
-                            # Infeasible gap inside this bracket; try next bracket
+                            # No feasible sign-changing sub-interval found;
+                            # try next bracket from the coarse scan.
                             continue
                     break
 
