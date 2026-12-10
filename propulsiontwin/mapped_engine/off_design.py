@@ -374,12 +374,61 @@ class OffDesignEngine:
         if N_solved is None:
             for (N1, z1, _, _), (N2, z2, _, _) in zip(scan, scan[1:]):
                 if z1 * z2 < 0:
-                    def _z(NN):
-                        zz, _, _, reason_z = nozzle_residual_at_N(NN)
-                        if zz is None:
-                            raise ValueError(f'nozzle solve failed at N={NN:.1f}: {reason_z}')
-                        return zz
-                    N_solved = brentq(_z, N1, N2, xtol=1e-3, rtol=1e-10, maxiter=40)
+                    # Prefer brentq for full precision when the residual
+                    # function is defined and continuous throughout the
+                    # bracket. Fall back to feasibility-aware bisection only
+                    # if brentq hits an infeasible intermediate speed.
+                    try:
+                        def _z(NN):
+                            zz, _, _, reason_z = nozzle_residual_at_N(NN)
+                            if zz is None:
+                                raise ValueError(
+                                    f'nozzle solve failed at N={NN:.1f}: {reason_z}'
+                                )
+                            return zz
+                        N_solved = brentq(_z, N1, N2, xtol=1e-3, rtol=1e-10, maxiter=40)
+                    except ValueError:
+                        # Infeasible intermediate shaft speed: bisection that
+                        # only evaluates at feasible points, using actual
+                        # residuals at actual shaft speeds.
+                        def _bisect_nozzle_root(f, a, b, fa, fb, maxiter):
+                            for _ in range(maxiter):
+                                mid = 0.5 * (a + b)
+                                zz, _, _, reason = f(mid)
+                                if zz is None:
+                                    found = False
+                                    for step in (0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0):
+                                        for direction in (1, -1):
+                                            test_pt = mid + direction * step
+                                            if a < test_pt < b:
+                                                zz_test, _, _, reason_test = f(test_pt)
+                                                if zz_test is not None:
+                                                    zz = zz_test
+                                                    mid = test_pt
+                                                    found = True
+                                                    break
+                                        if found:
+                                            break
+                                    if not found:
+                                        return None, None, (
+                                            f'infeasible gap at N={mid:.1f} rpm'
+                                        )
+                                if fa * zz <= 0:
+                                    b = mid
+                                    fb = zz
+                                else:
+                                    a = mid
+                                    fa = zz
+                            return 0.5 * (a + b), None, 'max iterations'
+
+                        N_root, z_root, reason = _bisect_nozzle_root(
+                            nozzle_residual_at_N, N1, N2, z1, z2, maxiter=60,
+                        )
+                        if N_root is not None:
+                            N_solved = N_root
+                        else:
+                            # Infeasible gap inside this bracket; try next bracket
+                            continue
                     break
 
         if N_solved is not None and ev_final is None:

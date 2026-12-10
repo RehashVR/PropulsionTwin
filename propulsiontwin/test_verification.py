@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 import numpy as np
+from pathlib import Path
 
 
 # ============================================================
@@ -927,7 +928,7 @@ class TestVerificationCLI:
         
         result = subprocess.run([
             sys.executable, '-m', 'propulsiontwin.optimization.cli', '--help'
-        ], capture_output=True, text=True, cwd="C:\\Propulsion Twin")
+        ], capture_output=True, text=True, cwd=str(Path(__file__).resolve().parent.parent))
         
         # Should show verify subcommand when implemented
         # For now, just verify CLI runs
@@ -945,7 +946,7 @@ def test_existing_tests_still_pass():
     
     result = subprocess.run([
         sys.executable, '-m', 'pytest', 'propulsiontwin/test_active_learning.py', '-v', '--tb=short'
-    ], capture_output=True, text=True, cwd="C:\\Propulsion Twin")
+    ], capture_output=True, text=True, cwd=str(Path(__file__).resolve().parent.parent))
     
     assert result.returncode == 0
     assert "26 passed" in result.stdout
