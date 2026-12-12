@@ -286,13 +286,19 @@ class OffDesignEngine:
             except ValueError as e:
                 return None, str(e)
 
-        def flow_root_at_N(N_val: float):
+        def flow_root_at_N(N_val: float, use_adaptive: bool = True):
             """Solve turbine-flow compatibility along the speed line at fixed N.
 
             The turbine map is choked (constant WpMap per speed line), so the
             gas-path corrected flow reaching the turbine must equal the map's
             choked level: R_flow(W_air) = Wc_turb - WpMap(NpMap)*s_Wp = 0.
             PR_t is solved internally from shaft-power balance.
+
+            Args:
+                N_val: Shaft speed [rpm]
+                use_adaptive: If True, run adaptive fine scan when fast path
+                    fails. Set False for outer scan bracket finding to avoid
+                    expensive fine scans at map edges.
 
             Returns (W_air, ev, None) on success, or (None, None, reason).
             """
@@ -309,18 +315,22 @@ class OffDesignEngine:
                 )
             w_lo, w_hi = window
 
-            # Sample the turbine-flow residual inside the window
-            samples = []
+            # ------------------------------------------------------------------
+            # Fast path: 13-point uniform scan (preserves original evaluation
+            # order and infeasible entries as None).
+            # ------------------------------------------------------------------
+            fast_path_evals = []
             for w in np.linspace(w_lo, w_hi, 13):
                 ev_s, err = _try_evaluate(w, N_val)
                 if ev_s is not None:
-                    samples.append((float(w), ev_s.turbine_flow_residual))
-            if len(samples) < 2:
-                return None, None, 'turbine/nozzle evaluation failed across the speed line'
+                    fast_path_evals.append((float(w), float(ev_s.turbine_flow_residual)))
+                else:
+                    fast_path_evals.append((float(w), None))
 
+            # Check for sign change in the fast path (adjacent feasible entries only)
             w_root = None
-            for (w1, s1), (w2, s2) in zip(samples, samples[1:]):
-                if s1 * s2 <= 0:
+            for (w1, s1), (w2, s2) in zip(fast_path_evals, fast_path_evals[1:]):
+                if s1 is not None and s2 is not None and s1 * s2 <= 0:
                     if s1 == 0.0:
                         w_root = w1
                     elif s2 == 0.0:
@@ -336,27 +346,80 @@ class OffDesignEngine:
                         except ValueError:
                             continue
                     break
-            if w_root is None:
+
+            if w_root is not None:
+                ev_s, err = _try_evaluate(w_root, N_val)
+                if ev_s is not None:
+                    return float(w_root), ev_s, None
+
+            # ------------------------------------------------------------------
+            # Adaptive refinement: only run when explicitly requested.
+            # Fine scan at 0.001 kg/s resolution. Preserves all evaluations in
+            # original order including infeasible entries (None). Never
+            # constructs brackets across infeasible samples. Uses brentq only
+            # on actual feasible sign-changing brackets. Re-evaluates every
+            # accepted root and validates its residual.
+            # ------------------------------------------------------------------
+            if use_adaptive:
+                w_samples = np.arange(w_lo, w_hi + 1e-9, 0.001)
+                fine_evals = []
+
+                for w in w_samples:
+                    ev_s, err = _try_evaluate(float(w), N_val)
+                    if ev_s is not None:
+                        fine_evals.append((float(w), float(ev_s.turbine_flow_residual)))
+                    else:
+                        fine_evals.append((float(w), None))
+
+                # Check for sign change within connected feasible intervals
+                # (never bridge infeasible samples)
+                for (w1, s1), (w2, s2) in zip(fine_evals, fine_evals[1:]):
+                    if s1 is not None and s2 is not None and s1 * s2 <= 0:
+                        if s1 == 0.0:
+                            w_root = w1
+                        elif s2 == 0.0:
+                            w_root = w2
+                        else:
+                            def _s(ww):
+                                ev_s, _ = _try_evaluate(ww, N_val)
+                                if ev_s is None:
+                                    raise ValueError('flow evaluation failed during refinement')
+                                return ev_s.turbine_flow_residual
+                            try:
+                                w_root = brentq(_s, w1, w2, xtol=1e-7, rtol=1e-12, maxiter=60)
+                            except ValueError:
+                                continue
+                        break
+
+                if w_root is not None:
+                    ev_s, err = _try_evaluate(w_root, N_val)
+                    if ev_s is not None:
+                        return float(w_root), ev_s, None
+
+            # ------------------------------------------------------------------
+            # No sign change found anywhere. Report using the fast-path range
+            # for consistency with original behavior.
+            # ------------------------------------------------------------------
+            feasible_fast = [s for _, s in fast_path_evals if s is not None]
+            if feasible_fast:
                 return None, None, (
                     f'turbine flow never matches the choked map flow on this speed line '
-                    f'(R from {samples[0][1]:+.3e} to {samples[-1][1]:+.3e} kg/s)'
+                    f'(R from {feasible_fast[0]:+.3e} to {feasible_fast[-1]:+.3e} kg/s)'
                 )
-            ev_s, err = _try_evaluate(w_root, N_val)
-            if ev_s is None:
-                return None, None, f'shaft-root evaluation failed: {err}'
-            return float(w_root), ev_s, None
+            return None, None, 'turbine/nozzle evaluation failed across the speed line'
 
-        def nozzle_residual_at_N(N_val: float):
-            w, ev_s, reason = flow_root_at_N(N_val)
+        def nozzle_residual_at_N(N_val: float, use_adaptive: bool = True):
+            w, ev_s, reason = flow_root_at_N(N_val, use_adaptive=use_adaptive)
             if ev_s is None:
                 return None, None, None, reason
             return ev_s.nozzle_mass_flow_residual, w, ev_s, None
 
         # Outer scan: N where the nozzle residual changes sign
+        # Use fast path only (no adaptive refinement) for bracket finding
         scan = []
         failed = []
         for N_val in np.linspace(N_lo, N_hi, 25):
-            z, w, ev_s, reason = nozzle_residual_at_N(float(N_val))
+            z, w, ev_s, reason = nozzle_residual_at_N(float(N_val), use_adaptive=False)
             if z is None:
                 failed.append((float(N_val), reason))
             else:
@@ -382,7 +445,7 @@ class OffDesignEngine:
                     # noise can make some shaft speeds infeasible).
                     try:
                         def _z(NN):
-                            zz, _, _, reason_z = nozzle_residual_at_N(NN)
+                            zz, _, _, reason_z = nozzle_residual_at_N(NN, use_adaptive=True)
                             if zz is None:
                                 raise ValueError(
                                     f'nozzle solve failed at N={NN:.1f}: {reason_z}'
@@ -401,7 +464,7 @@ class OffDesignEngine:
 
                         for NN in fine_N:
                             NN = float(NN)
-                            zz, _, _, _ = nozzle_residual_at_N(NN)
+                            zz, _, _, _ = nozzle_residual_at_N(NN, use_adaptive=True)
 
                             if zz is None or not np.isfinite(zz):
                                 fine_scan.append((NN, None))
@@ -422,7 +485,7 @@ class OffDesignEngine:
                                 continue
 
                             def _z_sub(NN):
-                                zz_sub, _, _, reason_sub = nozzle_residual_at_N(NN)
+                                zz_sub, _, _, reason_sub = nozzle_residual_at_N(NN, use_adaptive=True)
 
                                 if zz_sub is None or not np.isfinite(zz_sub):
                                     raise ValueError(
@@ -455,7 +518,7 @@ class OffDesignEngine:
                     break
 
         if N_solved is not None and ev_final is None:
-            z, W_air_solved, ev_final, reason = nozzle_residual_at_N(float(N_solved))
+            z, W_air_solved, ev_final, reason = nozzle_residual_at_N(float(N_solved), use_adaptive=True)
             if ev_final is None:
                 N_solved = None
 

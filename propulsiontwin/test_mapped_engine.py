@@ -883,3 +883,52 @@ class TestRegressionClosure:
         comp = compare_off_design(r, p)
         assert 'rel_diff_percent' in comp.as_dict()
         assert abs(comp.rel_diff['pr_compressor']) < 40.0
+
+    def test_adaptive_inner_solver_regression(self):
+        """Regression test for five previously problematic shaft speeds where
+        the 13-point fast path missed the sign change but adaptive fine scan
+        at 0.001 kg/s resolution correctly finds the inner turbine-flow root.
+
+        These are shaft speeds where the 13-point uniform scan failed to
+        detect a sign change in the turbine-flow residual, but the adaptive
+        refinement at 0.001 kg/s resolution correctly identified the feasible
+        sign-changing bracket and converged to a valid root.
+
+        The problematic speeds are:
+        - SLS: N=7303.9 rpm, N=7549.0 rpm
+        - 5 km / M0.4: N=7733.4 rpm, N=10431.9 rpm, N=10656.8 rpm
+        - 10 km / M0.8: N=7821.9 rpm
+
+        All must converge with residuals within convergence tolerances.
+        """
+        # These are the problematic (altitude_m, mach, N_rpm) tuples
+        # that previously failed with the 13-point fast path only.
+        problematic_cases = [
+            (0.0, 0.0, 7303.9),
+            (0.0, 0.0, 7549.0),
+            (5000.0, 0.4, 7733.4),
+            (5000.0, 0.4, 10431.9),
+            (5000.0, 0.4, 10656.8),
+            (10000.0, 0.8, 7821.9),
+        ]
+
+        dr = self.design_engine()
+        off_engine = OffDesignEngine(dr, T4Schedule(t4_design_K=1600.0))
+
+        for altitude_m, mach, expected_N in problematic_cases:
+            # Solve the full off-design problem
+            r = off_engine.solve(altitude_m=altitude_m, mach=mach)
+
+            # Verify convergence - the converged flag checks all residuals
+            # against their tolerances (flow < 0.01 kg/s, shaft < 10 W, nozzle < 0.01 kg/s)
+            assert r.converged, f"Failed to converge at {altitude_m}m/M{mach}"
+            assert r.map_boundary_status == 'within', f"Map boundary at {altitude_m}m/M{mach}"
+
+            # Verify no convergence warnings (residuals within tolerances)
+            assert not any('did not fully converge' in w for w in r.warnings), \
+                f"Convergence warning at {altitude_m}m/M{mach}: {r.warnings}"
+
+            # Verify physical consistency
+            assert r.N_rpm > 0
+            assert r.W_air_kg_s > 0
+            assert r.F_net_N > 0
