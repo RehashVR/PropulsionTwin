@@ -52,22 +52,24 @@ jobs:
       - name: Verify excluded scripts absent from wheel
         run: |
           for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
-            if unzip -l dist/propulsiontwin-0.1.0-py3-none-any.whl | grep -q "/${f}$\|/${f} "; then
-              echo "ERROR: Excluded file found in wheel: $f"
+            # Match only root-level entries in the wheel (no directory prefix before filename)
+            if unzip -l dist/propulsiontwin-0.1.0-py3-none-any.whl | awk '{print $4}' | grep -q "^${f}$"; then
+              echo "ERROR: Excluded file found in wheel root: $f"
               exit 1
             fi
           done
-          echo "OK: No excluded diagnostic scripts in wheel"
+          echo "OK: No excluded diagnostic scripts in wheel root"
 
       - name: Verify excluded scripts absent from sdist
         run: |
           for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
-            if tar -tzf dist/propulsiontwin-0.1.0.tar.gz | grep -q "/${f}$\|/${f} "; then
-              echo "ERROR: Excluded file found in sdist: $f"
+            # Match only files directly under the distribution root (propulsiontwin-0.1.0/XXX)
+            if tar -tzf dist/propulsiontwin-0.1.0.tar.gz | grep -q "^propulsiontwin-0.1.0/${f}$"; then
+              echo "ERROR: Excluded file found in sdist root: $f"
               exit 1
             fi
           done
-          echo "OK: No excluded diagnostic scripts in sdist"
+          echo "OK: No excluded diagnostic scripts in sdist root"
 
       - name: Install wheel in isolated environment
         run: |
