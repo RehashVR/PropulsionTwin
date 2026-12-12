@@ -22,7 +22,7 @@
 ```toml
 [project]
 name = "propulsiontwin"
-version = "0.1.0"
+version = "0.1.1"
 description = "AI-assisted aircraft propulsion design, thermodynamic simulation, performance analysis and optimization platform"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -67,7 +67,7 @@ exclude-newer = "2026-12-01"
 ## 3. Dependency Tree (selected)
 
 ```
-propulsiontwin 0.1.0
+propulsiontwin 0.1.1
 ├── openmdao==3.45.2
 │   ├── networkx>=3.3
 │   ├── numpy!=2.4.0,>=2.0

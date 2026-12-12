@@ -45,7 +45,7 @@ python -m venv venv
 venv\Scripts\activate  # Windows
 # source venv/bin/activate  # macOS/Linux
 
-pip install dist/propulsiontwin-0.1.0-py3-none-any.whl
+pip install dist/propulsiontwin-0.1.1-py3-none-any.whl
 ```
 
 ## Quick Start

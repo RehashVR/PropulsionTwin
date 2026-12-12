@@ -1,2 +1,2 @@
-2bedbdf3e5bbd9f5c1046da403407573d231012415ca2b17d712dd4f194f7a11  dist/propulsiontwin-0.1.0-py3-none-any.whl
-ca77744ff516f613520aa159c351dfbd7b630c0eab7df7066c10807253a15f3a  dist/propulsiontwin-0.1.0.tar.gz
+3c256e60b0701329345b4855edc837d7be01ad77ea379ba44ddfda88195fe732  dist/propulsiontwin-0.1.1-py3-none-any.whl
+e681d462fda4db65d8083ffb1e661c7f7ceb0e3be127f8839f1e5ea48a729783  dist/propulsiontwin-0.1.1.tar.gz
