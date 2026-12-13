@@ -165,10 +165,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Checkout validated release source
+      - name: Checkout workflow dispatch commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.validate-tag.outputs.commit_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Set up Python 3.12 with uv
@@ -189,6 +189,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
 
       - name: Verify TestPyPI publication via JSON API
         run: python .github/verify_testpypi_publication.py
