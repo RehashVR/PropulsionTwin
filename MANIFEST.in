@@ -1,0 +1,4 @@
+include propulsiontwin/mapped_engine/data/*.npz
+include propulsiontwin/mapped_engine/data/*_provenance.json
+
+include propulsiontwin/mapped_engine/data/licenses/*

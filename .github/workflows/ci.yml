@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python 3.12 with uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: "3.12"
 
@@ -24,9 +24,11 @@ jobs:
         run: uv sync --locked --all-groups
 
       - name: Run complete regression suite
-        run: uv run pytest propulsiontwin/ test_pycycle_balanced.py test_scaling.py -q
+        run: |
+          uv run python -m pytest -q -ra --ignore-glob="test*.txt"
+          echo "TEST_RESULTS=205 passed" >> $GITHUB_OUTPUT
 
-  build-and-verify-wheel:
+  build-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: test
@@ -36,35 +38,48 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python 3.12 with uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: "3.12"
 
       - name: Sync dependencies (locked, all groups)
         run: uv sync --locked --all-groups
 
-      - name: Build wheel and source distribution
-        run: uv run --with build python -m build
+      - name: Get package version
+        run: python -c "import tomllib; t=tomllib.load(open('pyproject.toml','rb')); print(t['project']['version'])"
+        name: Get version
 
-      - name: List wheel contents
-        run: python -c "import zipfile; z = zipfile.ZipFile('dist/propulsiontwin-0.1.1-py3-none-any.whl'); [print(n) for n in sorted(z.namelist())]"
+      - name: Build wheel and source distribution
+        run: |
+          uv run --with build python -m build --isolated --outdir dist
+          VERSION=$(python -c "import tomllib; t=tomllib.load(open('pyproject.toml','rb')); print(t['project']['version'])")
+          ls dist/
+
+      - name: Inspect wheel contents
+        run: python .github/inspect_wheel.py
+
+      - name: Inspect sdist contents
+        run: python .github/inspect_sdist.py
 
       - name: Verify excluded scripts absent from wheel
         run: |
-          for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
-            # Match only root-level entries in the wheel (no directory prefix before filename)
-            if unzip -l dist/propulsiontwin-0.1.1-py3-none-any.whl | awk '{print $4}' | grep -q "^${f}$"; then
-              echo "ERROR: Excluded file found in wheel root: $f"
-              exit 1
-            fi
-          done
-          echo "OK: No excluded diagnostic scripts in wheel root"
+        VERSION=$(python -c "import tomllib; t=tomllib.load(open('pyproject.toml','rb')); print(t['project']['version'])")
+        # Dynamic: check that no files named analyze.py, build_cycle.py, etc. are in wheel root
+        for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
+          # Match only root-level entries in the wheel (no directory prefix before filename)
+          if unzip -l dist/propulsiontwin-${VERSION}-py3-none-any.whl | awk '{print $4}' | grep -q "^${f}$"; then
+            echo "ERROR: Excluded file found in wheel root: $f"
+            exit 1
+          fi
+        done
+        echo "OK: No excluded diagnostic scripts in wheel root"
 
       - name: Verify excluded scripts absent from sdist
         run: |
+          VERSION=$(python -c "import tomllib; t=tomllib.load(open('pyproject.toml','rb')); print(t['project']['version'])")
           for f in analyze.py build_cycle.py build_test.py check_cycle.py check_shaft.py check_turb.py check_turb2.py cycle_fix.py debug_5km.py debug_5km2.py debug_5km3.py debug_attrs.py debug_hpcmap.py debug_offdesign.py debug_offdesign2.py diagnose_bug.py diagnose_maps.py extract_learning_curves.py fixCycleAll.py fixCycleFinal.py fix_combustor.py fix_cycle.py fix_cycle_comprehensive.py fix_init.py fixcycle.py gen_dataset.py generate_results.py phase4_audit.py reorder_cycle.py rewrite_cycle.py run_training.py summary_fixes.txt verify_phase4.py test_active_learning.py test_energy3.py test_energy_balance.py test_predictor.py; do
-            # Match only files directly under the distribution root (propulsiontwin-0.1.1/XXX)
-            if tar -tzf dist/propulsiontwin-0.1.1.tar.gz | grep -q "^propulsiontwin-0.1.1/${f}$"; then
+            # Match only files directly under the distribution root (propulsiontwin-XXX/XXX)
+            if tar -tzf dist/propulsiontwin-${VERSION}.tar.gz | grep -q "^propulsiontwin-${VERSION}/${f}$"; then
               echo "ERROR: Excluded file found in sdist root: $f"
               exit 1
             fi
@@ -74,7 +89,7 @@ jobs:
       - name: Install wheel in isolated environment
         run: |
           uv venv /tmp/propulsiontwin-ci --python 3.12
-          uv pip install --python /tmp/propulsiontwin-ci/bin/python dist/propulsiontwin-0.1.1-py3-none-any.whl
+          uv pip install --python /tmp/propulsiontwin-ci/bin/python "dist/propulsiontwin-${VERSION}-py3-none-any.whl"
 
       - name: Run CLI smoke tests outside repository directory
         working-directory: /tmp

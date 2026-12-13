@@ -1,0 +1,30 @@
+Third-Party Notices for PropulsionTwin v0.1.2
+
+Project Code: PropulsionTwin project code is licensed under the MIT License.
+See LICENSE file distributed with the project for details.
+
+Redistributed pyCycle-derived Map Data:
+- Source: pyCycle repository at revision ee7e16126a7a54b5fe35292c53b7eb4e9572620b
+- Files redistributed:
+  * NCP01.npz / NCP01_provenance.json (compressor map)
+  * LPT2269.npz / LPT2269_provenance.json (turbine map)
+  * HPCMap.npz / HPCMap_provenance.json (compressor map)
+  * HPTMap.npz / HPTMap_provenance.json (turbine map)
+- Upstream License: Apache License 2.0
+- Upstream Repository: OpenMDAO/pyCycle
+- Source Revision: ee7e16126a7a54b5fe35292c53b7eb4e9572620b
+- Attribution: NASA Glenn Research Center / OpenMDAO pyCycle
+- Map Type: Generic reference maps for turbojet performance analysis
+- Map Purpose: Not validated for a specific real aircraft engine
+- Map Files Covered: NCP01, LPT2269, HPCMap, HPTMap
+- Map Data License: Apache License 2.0 (upstream pyCycle project)
+
+Upstream Repository: OpenMDAO/pyCycle
+Exact Source Revision: ee7e16126a7a54b5fe35292c53b7eb4e9572620b
+
+Map files covered: NCP01, LPT2269, HPCMap, HPTMap
+Reference maps are generic and are not validated for a specific real aircraft engine.
+Do not claim NASA endorsement.
+
+PropulsionTwin project code: MIT License
+See LICENSE file distributed with the project for details.

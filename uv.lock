@@ -541,14 +541,11 @@ wheels = [
 
 [[package]]
 name = "propulsiontwin"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "joblib" },
     { name = "mcp" },
-    { name = "numpy" },
-    { name = "om-pycycle" },
-    { name = "openmdao" },
     { name = "optuna" },
     { name = "pandas" },
     { name = "plotly" },
@@ -561,14 +558,15 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+integration = [
+    { name = "om-pycycle" },
+    { name = "openmdao" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "joblib", specifier = ">=1.6.0" },
     { name = "mcp", specifier = ">=2.3.0,<3.0.0" },
-    { name = "numpy", specifier = ">=2.0,!=2.4.0,<2.8" },
-    { name = "om-pycycle", git = "https://github.com/OpenMDAO/pyCycle?rev=ee7e16126a7a54b5fe35292c53b7eb4e9572620b" },
-    { name = "openmdao", specifier = "==3.45.2" },
     { name = "optuna", specifier = ">=3.0.0" },
     { name = "pandas", specifier = ">=3.1.2" },
     { name = "plotly", specifier = ">=5.0.0" },
@@ -580,6 +578,10 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
+]
+integration = [
+    { name = "om-pycycle", git = "https://github.com/OpenMDAO/pyCycle?rev=ee7e16126a7a54b5fe35292c53b7eb4e9572620b" },
+    { name = "openmdao", specifier = "==3.45.2" },
 ]
 
 [[package]]

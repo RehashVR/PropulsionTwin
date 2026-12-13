@@ -22,9 +22,12 @@ from .off_design import OffDesignEngine, T4Schedule
 from .envelope import PerformanceEnvelope
 from .map_data import load_pycycle_map, MapProvenance, save_provenance
 from .corrected_vars import corrected_flow, corrected_speed, T_STD_K, P_STD_PA
-from .pycycle_comparison import (
-    K_TO_DEGR, N_TO_LBF, LBF_TO_N, KG_S_TO_LBM_S, HP_TO_W,
-)
+
+K_TO_DEGR = 9.0 / 5.0
+N_TO_LBF = 1.0 / 4.4482216152605
+LBF_TO_N = 4.4482216152605
+KG_S_TO_LBM_S = 2.20462262185
+HP_TO_W = 745.699872
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -367,8 +370,21 @@ def cmd_envelope(args: argparse.Namespace) -> int:
 
 
 def cmd_pycycle(args: argparse.Namespace) -> int:
-    """Run pyCycle cross-validation (design point)."""
-    from .pycycle_comparison import run_pycycle_design, compare_design_point, save_comparison
+    """Run pyCycle cross-validation (design point).
+
+    Requires openmdao and om-pycycle. If either is absent, the user
+    is informed with a clear, actionable error message.
+    """
+    try:
+        from .pycycle_comparison import run_pycycle_design, compare_design_point, save_comparison
+    except ImportError as e:
+        print(f"Error: pyCycle cross-validation requires the 'integration' optional dependency.")
+        print(f"Install with (repository contributor): uv sync --group integration")
+        print(f"Install with (installed-package user):")
+        print(f'  python -m pip install "openmdao==3.45.2"')
+        print(f'  python -m pip install "om-pycycle @ git+https://github.com/OpenMDAO/pyCycle@ee7e16126a7a54b5fe35292c53b7eb4e9572620b"')
+        print(f"Underlying error: {e}")
+        return 1
 
     alt_ft = args.altitude / 0.3048  # Convert m to ft
     t4_degR = args.t3_target * K_TO_DEGR

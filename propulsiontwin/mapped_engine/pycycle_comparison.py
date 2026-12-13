@@ -24,7 +24,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 from pathlib import Path
 
-import openmdao.api as om
 import pycycle.api as pyc
 
 from .design_point import DesignPointResult, DesignPointEngine
@@ -216,6 +215,8 @@ class PyCycleTurbojet(pyc.Cycle):
                                   '(keeps NcMap inside the compressor map domain)')
 
     def setup(self):
+        import openmdao.api as om
+
         self.options['thermo_method'] = 'TABULAR'
         self.options['thermo_data'] = pyc.AIR_JETA_TAB_SPEC
         FUEL_TYPE = "FAR"
@@ -323,6 +324,7 @@ def run_pycycle_design(
     PyCycleDesignResult
         Design-point result with solved turbine PR, mass flow, etc.
     """
+    import openmdao.api as om
     prob = om.Problem()
     prob.model = PyCycleTurbojet()
     prob.model.options['design'] = True
@@ -447,6 +449,17 @@ def run_pycycle_off_design(
     w_guess_lbm_s: float = 44.0,
     far_guess: float = 0.02,
 ) -> PyCycleOffDesignResult:
+    """Run pyCycle in predictive off-design mode (no thrust target).
+
+    Frozen from the design run: nozzle throat area and calibrated map
+    scalars (comp s_Wc/s_PR/s_eff/s_Nc, turb s_Wp/s_PR/s_eff/s_Np).
+    Balances:
+      - FAR   -> T4 schedule (throttle), NOT a thrust target
+      - Nmech -> shaft power = 0
+      - W     -> frozen design nozzle throat area (balance.rhs:W)
+    Mass flow, speed and thrust are predictions.
+    """
+    import openmdao.api as om
     """Run pyCycle in predictive off-design mode (no thrust target).
 
     Frozen from the design run: nozzle throat area and calibrated map
