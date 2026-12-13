@@ -186,7 +186,7 @@ jobs:
         run: python .github/verify_testpypi_existing.py
 
       - name: Publish to TestPyPI
-        uses: pypa/gh-action-pypi-publish@27b31708a027d1aa8fc3e1327deffc71af35d8c7
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           repository-url: https://test.pypi.org/legacy/
 
@@ -298,7 +298,7 @@ jobs:
           path: dist
 
       - name: Publish to Official PyPI
-        uses: pypa/gh-action-pypi-publish@27b31708a027d1aa8fc3e1327deffc71af35d8c7
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           repository-url: https://pypi.org/legacy/
 
