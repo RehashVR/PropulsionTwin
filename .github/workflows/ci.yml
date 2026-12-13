@@ -51,7 +51,7 @@ jobs:
 
       - name: Build wheel and source distribution
         run: |
-          uv run --with build python -m build --isolated --outdir dist
+          uv run --with build python -m build --outdir dist
           ls dist/
 
       - name: Inspect wheel contents
