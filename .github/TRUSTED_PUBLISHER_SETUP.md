@@ -15,7 +15,7 @@ PropulsionTwin uses [Trusted Publishing](https://docs.pypi.org/trusted-publisher
 | Project | `propulsiontwin` |
 | Owner | `RehashVR` |
 | Repository | `PropulsionTwin` |
-| Workflow | `.github/workflows/publish.yml` |
+| Workflow | `publish.yml` |
 | GitHub environment | `testpypi` |
 
 ### Official PyPI Publisher
@@ -25,8 +25,12 @@ PropulsionTwin uses [Trusted Publishing](https://docs.pypi.org/trusted-publisher
 | Project | `propulsiontwin` |
 | Owner | `RehashVR` |
 | Repository | `PropulsionTwin` |
-| Workflow | `.github/workflows/publish.yml` |
+| Workflow | `publish.yml` |
 | GitHub environment | `pypi` |
+
+### Workflow File Path
+
+The workflow file is physically located at `.github/workflows/publish.yml` in the repository. However, the **Trusted Publisher configuration field expects only the workflow filename** — `publish.yml`, not the full path. GitHub's Trusted Publisher UI resolves the workflow relative to the `.github/workflows/` directory.
 
 ## GitHub Environment Requirements
 
@@ -36,6 +40,7 @@ The `id-token: write` permission must be configured in the publishing job's `per
 
 ```yaml
 permissions:
+  contents: read
   id-token: write
 ```
 
@@ -56,7 +61,7 @@ For the production `pypi` environment, configure **required reviewers** in the G
 7. Click **Connect repository**
 8. Select GitHub organization: `RehashVR`
 9. Select repository: `PropulsionTwin`
-10. Select workflow: `.github/workflows/publish.yml`
+10. Select workflow: `publish.yml`
 11. Select environment: `testpypi` (or `pypi` for production)
 12. Enable **Allow workflows from this repository to publish**
 
