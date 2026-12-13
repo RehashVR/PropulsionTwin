@@ -14,8 +14,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
-import subprocess
 import urllib.request
 import urllib.error
 
@@ -23,7 +21,7 @@ import urllib.error
 EXPECTED_WHEEL = "propulsiontwin-{version}-py3-none-any.whl"
 EXPECTED_SDIST = "propulsiontwin-{version}.tar.gz"
 
-# TestPyPI JSON API base URL (version-specific endpoint)
+# TestPyPI JSON API version-specific endpoint
 TESTPYPI_API = "https://test.pypi.org/pypi/{project}/{version}/json"
 
 
@@ -36,7 +34,7 @@ def calculate_sha256(filepath):
     return sha256.hexdigest()
 
 
-def get_package_json(project_name, version, index_url="https://test.pypi.org/legacy/"):
+def get_package_json(project_name, version):
     """Fetch package JSON from TestPyPI API."""
     url = TESTPYPI_API.format(project=project_name, version=version)
     try:
@@ -97,6 +95,24 @@ def main():
         print(f"Version {version} does not exist on TestPyPI - allowing initial publication")
         print("PREFLIGHT: PASS - version available for initial publication")
         return 0
+
+    # Validate response structure
+    if "urls" not in package_data:
+        print("ERROR: Malformed TestPyPI response: missing 'urls' field", file=sys.stderr)
+        sys.exit(1)
+    if "info" not in package_data:
+        print("ERROR: Malformed TestPyPI response: missing 'info' field", file=sys.stderr)
+        sys.exit(1)
+
+    # Validate package name and version returned by API
+    api_name = package_data.get("info", {}).get("name", "")
+    api_version = package_data.get("info", {}).get("version", "")
+    if api_name != project_name:
+        print(f"ERROR: API package name mismatch: expected {project_name}, got {api_name}", file=sys.stderr)
+        sys.exit(1)
+    if api_version != version:
+        print(f"ERROR: API version mismatch: expected {version}, got {api_version}", file=sys.stderr)
+        sys.exit(1)
 
     # Version exists on TestPyPI - compare artifacts
     release_data = package_data.get("urls", [])

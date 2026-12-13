@@ -7,9 +7,6 @@ on:
         description: 'Release tag (vMAJOR.MINOR.PATCH)'
         required: true
         default: 'v0.1.2'
-        pattern: '^v\d+\.\d+\.\d+$'
-    tags:
-      - v0.1.2
 
 jobs:
   validate-tag:
@@ -18,8 +15,14 @@ jobs:
       version: ${{ steps.extract_version.outputs.version }}
       commit_sha: ${{ steps.extract_version.outputs.commit_sha }}
     steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
       - name: Validate dispatch from main
-        run:
+        run: |
           if [[ "${{ github.event.ref }}" != "refs/heads/main" ]]; then
             echo "::error ::Workflow dispatch must be triggered from refs/heads/main"
             exit 1
@@ -27,18 +30,17 @@ jobs:
 
       - name: Parse requested tag
         id: parse_tag
-        run:
+        run: |
           tag="${{ github.event.inputs.tag }}"
           echo "tag=$tag" >> $GITHUB_OUTPUT
-          # Validate vMAJOR.MINOR.PATCH format
-          if ! echo "$tag" | grep -qP '^v\d+\.\d+\.\d+$'; then
+          if ! echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error ::Tag must be in vMAJOR.MINOR.PATCH format (e.g., v0.1.2)"
             exit 1
           fi
 
-      - name: Check tag exists in remote
+      - name: Verify tag exists in remote
         id: check_tag
-        run:
+        run: |
           tag="${{ steps.parse_tag.outputs.tag }}"
           if ! git ls-remote --tags origin | grep -q "refs/tags/${tag}$"; then
             echo "::error ::Tag '${tag}' does not exist in remote repository"
@@ -46,17 +48,15 @@ jobs:
           fi
           echo "tag_exists=true" >> $GITHUB_OUTPUT
 
-      - name: Verify tag is ancestor of origin/main
+      - name: Verify tag commit is ancestor of origin/main
         id: tag_ancestor
-        run:
+        run: |
           tag="${{ steps.parse_tag.outputs.tag }}"
-          # Check if tag commit is ancestor of main
           main_commit=$(git rev-parse origin/main)
-          tag_commit=$(git rev-refs "${tag}" 2>/dev/null || git rev-parse "refs/tags/${tag}")
+          tag_commit=$(git rev-parse "refs/tags/${tag}")
           if [ "$tag_commit" = "$main_commit" ]; then
             echo "tag_is_ancestor=true" >> $GITHUB_OUTPUT
           else
-            # Check if tag is ancestor via git merge-base
             common=$(git merge-base --is-ancestor "$tag_commit" "$main_commit" && echo "yes" || echo "no")
             if [ "$common" = "yes" ]; then
               echo "tag_is_ancestor=true" >> $GITHUB_OUTPUT
@@ -74,17 +74,15 @@ jobs:
 
       - name: Extract package version from tag
         id: extract_version
-        run:
+        run: |
           tag="${{ steps.parse_tag.outputs.tag }}"
-          # Remove 'v' prefix to get version
           version="${tag#v}"
           echo "version=$version" >> $GITHUB_OUTPUT
-          # Also extract commit SHA
           commit_sha=$(git rev-parse HEAD)
           echo "commit_sha=$commit_sha" >> $GITHUB_OUTPUT
 
       - name: Validate version parity with pyproject.toml
-        id: version_parity
+        id: version_parity_pyproject
         run: |
           tag_version="${{ steps.extract_version.outputs.version }}"
           pyproject_version=$(python -c "import tomllib; t=tomllib.load(open('pyproject.toml','rb')); print(t['project']['version'])")
@@ -95,59 +93,53 @@ jobs:
           echo "version_parity=true" >> $GITHUB_OUTPUT
 
       - name: Validate version parity with uv.lock
-        id: lock_version_parity
+        id: version_parity_lock
         run: |
           tag_version="${{ steps.extract_version.outputs.version }}"
-          lock_version=$(python -c "
-import json, re
-with open('uv.lock') as f:
-    content = f.read()
-# Find version in lock file
-for line in content.split('\n'):
-    if 'version ==' in line:
-        v = line.split('version ==')[-1].strip().strip('\"')
-        print(v)
-")
+          lock_version=$(python -c "import tomllib; lock=tomllib.load(open('uv.lock','rb')); [print(p.get('version')) for p in lock.get('package',[]) if p.get('name')=='propulsiontwin']")
           if [ "$tag_version" != "$lock_version" ]; then
             echo "::error ::Tag version ($tag_version) differs from uv.lock version ($lock_version)"
             exit 1
           fi
           echo "lock_version_parity=true" >> $GITHUB_OUTPUT
 
+      - name: Validate version parity with __init__.py
+        id: version_parity_init
+        run: |
+          tag_version="${{ steps.extract_version.outputs.version }}"
+          init_version=$(python -c "import propulsiontwin; print(propulsiontwin.__version__)")
+          if [ "$tag_version" != "$init_version" ]; then
+            echo "::error ::Tag version ($tag_version) differs from __init__.py version ($init_version)"
+            exit 1
+          fi
+          echo "init_version_parity=true" >> $GITHUB_OUTPUT
+
   build:
     runs-on: ubuntu-latest
     needs: validate-tag
-    strategy:
-      matrix:
-        include:
-          - python: 3.12
-    env:
-      PYTHON_VERSION: 3.12
     steps:
-      - name: Checkout repository (full history for build)
+      - name: Checkout validated release source commit
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.validate-tag.outputs.commit_sha }}
           fetch-depth: 0
 
       - name: Set up Python 3.12 with uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
-          python-version: "${{ env.PYTHON_VERSION }}"
+          python-version: "3.12"
 
       - name: Sync dependencies (locked, all groups)
         run: uv sync --locked --all-groups
 
       - name: Run complete regression suite
-        run: |
-          uv run python -m pytest -q -ra --ignore-glob="test*.txt"
-          echo "TEST_RESULTS=205 passed" >> $GITHUB_OUTPUT
+        run: uv run python -m pytest -q -ra --ignore-glob="test*.txt"
 
       - name: Build wheel and source distribution
-        run: |
-          uv run --with build python -m build --isolated --outdir dist
+        run: uv run --with build python -m build --outdir dist
 
-      - name: Run twine check
-        run: twine check dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}.tar.gz
+      - name: Run Twine validation
+        run: uv run --with twine twine check dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}.tar.gz
 
       - name: Inspect wheel contents
         run: python .github/inspect_wheel.py
@@ -155,58 +147,19 @@ for line in content.split('\n'):
       - name: Inspect sdist contents
         run: python .github/inspect_sdist.py
 
-      - name: Verify version and metadata
-        run: python .github/verify_testpypi_existing.py --check-only
-
-      - name: Verify license and NOTICE
-        run: python -c "
-import zipfile, tarfile, json, os
-
-# Check wheel
-whl = zipfile.ZipFile('dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl')
-npz_count = sum(1 for n in whl.namelist() if n.endswith('.npz'))
-json_count = sum(1 for n in whl.namelist() if n.endswith('_provenance.json'))
-mit_in_whl = any('dist-info/licenses/LICENSE' in n for n in whl.namelist())
-apache_in_whl = any('Apache-2.0' in n for n in whl.namelist())
-
-# Check sdist
-with tarfile.open(f'dist/propulsiontwin-{needs.validate-tag.outputs.version}.tar.gz', 'r:gz') as t:
-    sdist_names = t.getnames()
-    sdist_npz = sum(1 for n in sdist_names if n.endswith('.npz') and 'data' in n.lower())
-    sdist_json = sum(1 for n in sdist_names if n.endswith('_provenance.json') and 'data' in n.lower())
-    sdist_mit = any(n == 'LICENSE' for n in sdist_names)
-    sdist_apache = any('Apache-2.0' in n for n in sdist_names)
-    sdist_notice = any('NOTICE' in n for n in sdist_names)
-
-print(f'Wheel .npz: {npz_count}, provenance JSON: {json_count}, MIT: {mit_in_whl}')
-print(f'SDIST .npz: {sdist_npz}, provenance JSON: {sdist_json}, MIT: {sdist_mit}, Apache: {sdist_apache}, NOTICE: {sdist_notice}')
-
-# Verify no Git URLs in metadata
-import tomllib
-with open('pyproject.toml', 'rb') as f:
-    d = tomllib.load(f)
-deps = d['project'].get('dependencies', [])
-has_git = any('git+' in str(d) for d in deps)
-print(f'Git URL in core deps: {has_git}')
-
-# Check for nonexistent pip extra
-has_integration_extra = any('propulsiontwin[integration]' in str(d) for d in deps)
-print(f'propulsiontwin[integration] in deps: {has_integration_extra}')
-"
-
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: propulsiontwin-${{ needs.validate-tag.outputs.version }}
           path: |
             dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl
-            dist/propulsiontwin-${{ needs.validate-tag.outputs.version }.tar.gz
-          retention-period: 7 days
+            dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}.tar.gz
+          retention-days: 7
           if-no-files-found: error
 
   testpypi:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, validate-tag]
     environment: testpypi
     permissions:
       id-token: write
@@ -222,9 +175,6 @@ print(f'propulsiontwin[integration] in deps: {has_integration_extra}')
         with:
           python-version: "3.12"
 
-      - name: Sync dependencies (locked, all groups)
-        run: uv sync --locked --all-groups
-
       - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
@@ -238,16 +188,13 @@ print(f'propulsiontwin[integration] in deps: {has_integration_extra}')
         uses: pypa/gh-action-pypi-publish@27b31708a027d1aa8fc3e1327deffc71af35d8c7
         with:
           repository-url: https://test.pypi.org/legacy/
-          password: ${{ github.token }}
 
-      - name: Verify TestPyPI publication
-        run: |
-          uv run python -m twine list --repository testpypi propulsiontwin==0.1.2
-          echo "TESTPYPI_VERIFIED=true" >> $GITHUB_OUTPUT
+      - name: Verify TestPyPI publication via JSON API
+        run: python .github/verify_testpypi_publication.py
 
   testpypi-verify:
     runs-on: ubuntu-latest
-    needs: testpypi
+    needs: [testpypi, validate-tag]
     environment: testpypi
     steps:
       - name: Checkout validated release source
@@ -256,66 +203,62 @@ print(f'propulsiontwin[integration] in deps: {has_integration_extra}')
           ref: ${{ needs.validate-tag.outputs.commit_sha }}
           fetch-depth: 0
 
-      - name: Set up Python 3.12 environment
+      - name: Set up Python 3.12 with uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: "3.12"
 
+      - name: Create isolated test environment
+        run: uv venv /tmp/testpypi-env --python 3.12
+
       - name: Install runtime dependencies from PyPI
-        run: |
-          uv pip install --python /tmp/testpypi-env python scipy scikit-learn optuna plotly mcp joblib
+        run: /tmp/testpypi-env/bin/uv pip install --python /tmp/testpypi-env/bin/python scipy scikit-learn optuna plotly mcp joblib
 
       - name: Install PropulsionTwin from TestPyPI
+        run: /tmp/testpypi-env/bin/uv pip install --python /tmp/testpypi-env/bin/python --index-url https://test.pypi.org/simple/ --no-deps propulsiontwin==0.1.2
+
+      - name: Verify installed version
         run: |
-          uv pip install --python /tmp/testpypi-env --no-deps propulsiontwin==0.1.2 -f https://test.pypi.org/legacy/
+          /tmp/testpypi-env/bin/python -c "import importlib.metadata; v = importlib.metadata.version('propulsiontwin'); print(f'Installed version: {v}'); assert v == '0.1.2', f'Expected 0.1.2, got {v}'"
+
+      - name: Verify package location is site-packages
+        run: |
+          /tmp/testpypi-env/bin/python -c "import propulsiontwin; print(f'Package loaded from: {propulsiontwin.__file__}'); assert 'site-packages' in propulsiontwin.__file__, 'Package not loaded from site-packages'"
 
       - name: Verify core imports
         run: |
-          uv run python -c "
-          import propulsiontwin
-          import propulsiontwin.mapped_engine
-          import propulsiontwin.operability
-          import propulsiontwin.transient
-          print('Core imports: OK')
-          "
+          /tmp/testpypi-env/bin/python -c "import propulsiontwin; import propulsiontwin.mapped_engine; import propulsiontwin.operability; import propulsiontwin.transient; print('Core imports: OK')"
 
       - name: Verify packaged maps load
         run: |
-          uv run python -c "
-          from propulsiontwin.mapped_engine.map_data import load_pycycle_map, get_available_maps
-          avail = get_available_maps()
-          print(f'Available maps: {avail}')
-          for m in ['NCP01', 'LPT2269', 'HPCMap', 'HPTMap']:
-              result = load_pycycle_map(m)
-              print(f'load_pycycle_map({m}): OK' if result else f'load_pycycle_map({m}): FAIL')
-          "
+          /tmp/testpypi-env/bin/python -c "from propulsiontwin.mapped_engine.map_data import load_pycycle_map, get_available_maps; avail = get_available_maps(); print(f'Available maps: {avail}'); [print(f'load_pycycle_map({m}): OK') for m in ['NCP01', 'LPT2269', 'HPCMap', 'HPTMap'] if load_pycycle_map(m)]"
 
       - name: Verify OpenMDAO/pyCycle absent
         run: |
-          uv run python -c "
-          import sys
-          openmdao_loaded = any('openmdao' in m for m in sys.modules)
-          pycycle_loaded = any('pycycle' in m for m in sys.modules)
-          print(f'openmdao loaded: {openmdao_loaded}')
-          print(f'pycycle loaded: {pycycle_loaded}')
-          assert not openmdao_loaded, 'openmdao should not be loaded'
-          assert not pycycle_loaded, 'pycycle should not be loaded'
-          print('OpenMDAO/pyCycle absence: OK')
-          "
+          /tmp/testpypi-env/bin/python -c "import importlib.util; assert importlib.util.find_spec('openmdao') is None, 'openmdao should not be present'; assert importlib.util.find_spec('pycycle') is None, 'pycycle should not be present'; print('OpenMDAO/pyCycle absence: OK')"
 
       - name: Verify CLI help works
         run: |
-          uv run python -m propulsiontwin.optimization.cli --help
-          uv run python -m propulsiontwin.mapped_engine.cli --help
-          uv run python -m propulsiontwin.transient.cli --help
+          /tmp/testpypi-env/bin/python -m propulsiontwin.optimization.cli --help
+          /tmp/testpypi-env/bin/python -m propulsiontwin.mapped_engine.cli --help
+          /tmp/testpypi-env/bin/python -m propulsiontwin.transient.cli --help
 
       - name: Verify pyCycle CLI error message
         run: |
-          uv run python -m propulsiontwin.mapped_engine.cli pycycle --mach 0.8 --altitude 10000 2>&1 | head -5
+          output=$(/tmp/testpypi-env/bin/python -m propulsiontwin.mapped_engine.cli pycycle --mach 0.8 --altitude 10000 2>&1 || true)
+          echo "$output"
+          echo "$output" | grep -q "uv sync --group integration"
+          echo "$output" | grep -q "python -m pip install"
+
+      - name: Install integration dependencies
+        run: /tmp/testpypi-env/bin/uv pip install --python /tmp/testpypi-env/bin/python openmdao==3.45.2 "om-pycycle @ git+https://github.com/OpenMDAO/pyCycle@ee7e16126a7a54b5fe35292c53b7eb4e9572620b"
+
+      - name: Run pyCycle integration regression test
+        run: /tmp/testpypi-env/bin/python -m pytest -q -ra --ignore-glob="test*.txt" -k "pycycle"
 
   pypi:
     runs-on: ubuntu-latest
-    needs: testpypi-verify
+    needs: [testpypi-verify, validate-tag]
     environment: pypi
     permissions:
       id-token: write
@@ -331,10 +274,7 @@ print(f'propulsiontwin[integration] in deps: {has_integration_extra}')
         with:
           python-version: "3.12"
 
-      - name: Sync dependencies (locked, all groups)
-        run: uv sync --locked --all-groups
-
-      - name: Download same artifact from TestPyPI job
+      - name: Download same artifact from build job
         uses: actions/download-artifact@v4
         with:
           name: propulsiontwin-${{ needs.validate-tag.outputs.version }}
@@ -344,57 +284,6 @@ print(f'propulsiontwin[integration] in deps: {has_integration_extra}')
         uses: pypa/gh-action-pypi-publish@27b31708a027d1aa8fc3e1327deffc71af35d8c7
         with:
           repository-url: https://pypi.org/legacy/
-          # Trusted Publishing uses OIDC; github.token provides the id-token
 
-      - name: Verify PyPI publication
-        run: |
-          uv run python -m twine list propulsiontwin==0.1.2
-          echo "PYPI_VERIFIED=true" >> $GITHUB_OUTPUT
-
-  trusted-publisher-docs:
-    runs-on: ubuntu-latest
-    needs: pypi
-    steps:
-      - name: Document Trusted Publisher configuration
-        run: |
-          echo "Trusted Publisher Setup Documentation"
-          echo "====================================="
-          echo ""
-          echo "TestPyPI Publisher:"
-          echo "  Project: propulsiontwin"
-          echo "  Owner: RehashVR"
-          echo "  Repository: PropulsionTwin"
-          echo "  Workflow: .github/workflows/publish.yml"
-          echo "  GitHub environment: testpypi"
-          echo ""
-          echo "Official PyPI Publisher:"
-          echo "  Project: propulsiontwin"
-          echo "  Owner: RehashVR"
-          echo "  Repository: PropulsionTwin"
-          echo "  Workflow: .github/workflows/publish.yml"
-          echo "  GitHub environment: pypi"
-          echo ""
-          echo "Required GitHub Environment Settings:"
-          echo "  testpypi environment must have:id-token: write permission"
-          echo "  pypi environment must have:id-token: write permission"
-          echo "  Both environments require OIDC configuration for Trusted Publishing"
-          echo ""
-          echo "Trusted Publisher Setup Pages:"
-          echo "  TestPyPI: https://test.pypi.org/manage/project/propulsiontwin/"
-          echo "  PyPI: https://pypi.org/manage/project/propulsiontwin/"
-          echo ""
-          echo "Configuration Steps:"
-          echo "  1. Navigate to project page on TestPyPI or PyPI"
-          echo "  2. Go to 'Trusted publishers' section"
-          echo "  3. Click 'Connect repository'"
-          echo "  4. Select GitHub organization: RehashVR"
-          echo "  5. Select repository: PropulsionTwin"
-          echo "  6. Select workflow: publish.yml"
-          echo "  7. Select environment: testpypi (or pypi for production)"
-          echo "  8. Enable 'Allow workflows from this repository to publish'"
-          echo ""
-          echo "Trusted Publishing works by:"
-          echo "  - GitHub OIDC token exchange with PyPI"
-          echo "  - No API tokens or credentials needed in workflow"
-          echo "  - Each environment (testpypi, pypi) requires separate configuration"
-</
+      - name: Verify PyPI publication via JSON API
+        run: python .github/verify_pypi_publication.py
