@@ -7,6 +7,10 @@ on:
         description: 'Release tag (vMAJOR.MINOR.PATCH)'
         required: true
         default: 'v0.1.2'
+      artifact_run_id:
+        description: 'Optional previous Publish workflow run ID containing the canonical release artifacts to reuse.'
+        required: false
+        default: ''
 
 jobs:
   validate-tag:
@@ -117,6 +121,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: validate-tag
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Checkout validated release source commit
         uses: actions/checkout@v4
@@ -136,7 +143,17 @@ jobs:
         run: uv run python -m pytest -q -ra --ignore-glob="test*.txt"
 
       - name: Build wheel and source distribution
+        if: ${{ !inputs.artifact_run_id }}
         run: uv run --with build python -m build --outdir dist
+
+      - name: Download build artifacts from previous run
+        if: ${{ inputs.artifact_run_id }}
+        uses: actions/download-artifact@v4
+        with:
+          name: propulsiontwin-${{ needs.validate-tag.outputs.version }}
+          run-id: ${{ inputs.artifact_run_id }}
+          repository: ${{ github.repository }}
+          path: dist
 
       - name: Run Twine validation
         run: uv run --with twine twine check dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}.tar.gz
@@ -220,39 +237,32 @@ jobs:
         run: uv pip install --python /tmp/testpypi-env/bin/python --index-url https://test.pypi.org/simple/ --no-deps propulsiontwin==0.1.2
 
       - name: Verify installed version
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import importlib.metadata; v = importlib.metadata.version('propulsiontwin'); print(f'Installed version: {v}'); assert v == '0.1.2', f'Expected 0.1.2, got {v}'"
 
       - name: Verify package location is site-packages
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import propulsiontwin; print(f'Package loaded from: {propulsiontwin.__file__}'); assert 'site-packages' in propulsiontwin.__file__, 'Package not loaded from site-packages'"
 
       - name: Verify core imports
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import propulsiontwin; import propulsiontwin.mapped_engine; import propulsiontwin.operability; import propulsiontwin.transient; print('Core imports: OK')"
 
       - name: Verify packaged maps load
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "from propulsiontwin.mapped_engine.map_data import load_pycycle_map, get_available_maps; avail = get_available_maps(); print(f'Available maps: {avail}'); [print(f'load_pycycle_map({m}): OK') for m in ['NCP01', 'LPT2269', 'HPCMap', 'HPTMap'] if load_pycycle_map(m)]"
 
       - name: Verify OpenMDAO/pyCycle absent
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import importlib.util; assert importlib.util.find_spec('openmdao') is None, 'openmdao should not be present'; assert importlib.util.find_spec('pycycle') is None, 'pycycle should not be present'; print('OpenMDAO/pyCycle absence: OK')"
 
       - name: Verify CLI help works
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -m propulsiontwin.optimization.cli --help
           /tmp/testpypi-env/bin/python -m propulsiontwin.mapped_engine.cli --help
           /tmp/testpypi-env/bin/python -m propulsiontwin.transient.cli --help
 
       - name: Verify pyCycle CLI error message
-        working-directory: /tmp
         run: |
           output=$(/tmp/testpypi-env/bin/python -m propulsiontwin.mapped_engine.cli pycycle --mach 0.8 --altitude 10000 2>&1 || true)
           echo "$output"
