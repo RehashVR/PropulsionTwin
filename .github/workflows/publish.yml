@@ -27,10 +27,10 @@ jobs:
 
       - name: Validate dispatch from main
         env:
-          GITHUB_REF: ${{ github.event.ref }}
+          DISPATCH_REF: ${{ github.event.ref }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+          if [[ "$DISPATCH_REF" != "refs/heads/main" ]]; then
             echo "::error ::Workflow dispatch must be triggered from refs/heads/main"
             exit 1
           fi
