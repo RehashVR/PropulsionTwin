@@ -7,6 +7,10 @@ on:
         description: 'Release tag (vMAJOR.MINOR.PATCH)'
         required: true
         default: 'v0.1.2'
+      artifact_run_id:
+        description: 'Optional previous Publish workflow run ID containing the canonical release artifacts to reuse.'
+        required: false
+        default: ''
 
 jobs:
   validate-tag:
@@ -117,6 +121,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: validate-tag
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Checkout validated release source commit
         uses: actions/checkout@v4
@@ -136,7 +143,99 @@ jobs:
         run: uv run python -m pytest -q -ra --ignore-glob="test*.txt"
 
       - name: Build wheel and source distribution
+        if: ${{ !inputs.artifact_run_id }}
         run: uv run --with build python -m build --outdir dist
+
+      - name: Validate previous workflow run
+        if: ${{ inputs.artifact_run_id }}
+        env:
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VALIDATE_TAG_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Validate the run ID is numeric
+          if ! [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error ::artifact_run_id must be a numeric run ID"
+            exit 1
+          fi
+          # Fetch run details from GitHub API
+          RUN_URL="https://api.github.com/repos/$REPOSITORY/actions/runs/$ARTIFACT_RUN_ID"
+          RUN_JSON=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$RUN_URL")
+          # Check if run exists
+          if echo "$RUN_JSON" | jq -e '.message == "Not Found"' > /dev/null; then
+            echo "::error ::Run $ARTIFACT_RUN_ID not found in repository $REPOSITORY"
+            exit 1
+          fi
+          # Verify it belongs to this repository
+          RUN_REPO=$(echo "$RUN_JSON" | jq -r '.repository.full_name')
+          if [ "$RUN_REPO" != "$REPOSITORY" ]; then
+            echo "::error ::Run $ARTIFACT_RUN_ID does not belong to $REPOSITORY"
+            exit 1
+          fi
+          # Verify workflow path
+          WORKFLOW_PATH=$(echo "$RUN_JSON" | jq -r '.path // .workflow_path // empty')
+          if [ "$WORKFLOW_PATH" != ".github/workflows/publish.yml" ]; then
+            echo "::error ::Run $ARTIFACT_RUN_ID is not from the Publish workflow (path: $WORKFLOW_PATH)"
+            exit 1
+          fi
+          # Verify event type
+          EVENT=$(echo "$RUN_JSON" | jq -r '.event')
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            echo "::error ::Run $ARTIFACT_RUN_ID was not triggered by workflow_dispatch (event: $EVENT)"
+            exit 1
+          fi
+          # Verify status is completed
+          STATUS=$(echo "$RUN_JSON" | jq -r '.status')
+          if [ "$STATUS" != "completed" ]; then
+            echo "::error ::Run $ARTIFACT_RUN_ID is not completed (status: $STATUS)"
+            exit 1
+          fi
+          # Fetch jobs for this run and validate required jobs succeeded
+          JOBS_URL="https://api.github.com/repos/$REPOSITORY/actions/runs/$ARTIFACT_RUN_ID/jobs?per_page=100"
+          JOBS_JSON=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$JOBS_URL")
+          # Verify validate-tag job succeeded
+          VALIDATE_TAG_RESULT=$(echo "$JOBS_JSON" | jq -r --arg name "validate-tag" '.jobs[] | select(.name == $name) | .conclusion')
+          if [ "$VALIDATE_TAG_RESULT" != "success" ]; then
+            echo "::error ::Required job 'validate-tag' did not succeed (conclusion: ${VALIDATE_TAG_RESULT:-missing})"
+            exit 1
+          fi
+          # Verify build job succeeded
+          BUILD_RESULT=$(echo "$JOBS_JSON" | jq -r --arg name "build" '.jobs[] | select(.name == $name) | .conclusion')
+          if [ "$BUILD_RESULT" != "success" ]; then
+            echo "::error ::Run $ARTIFACT_RUN_ID did not succeed (conclusion: $BUILD_RESULT)"
+            exit 1
+          fi
+          # Check artifact exists and is not expired
+          ARTIFACTS_URL="https://api.github.com/repos/$REPOSITORY/actions/runs/$ARTIFACT_RUN_ID/artifacts"
+          ARTIFACTS_JSON=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$ARTIFACTS_URL")
+          ARTIFACT_NAME="propulsiontwin-$VALIDATE_TAG_VERSION"
+          ARTIFACT_COUNT=$(echo "$ARTIFACTS_JSON" | jq -r --arg name "$ARTIFACT_NAME" '.artifacts | map(select(.name == $name and .expired == false)) | length')
+          if [ "$ARTIFACT_COUNT" -ne 1 ]; then
+            echo "::error ::Expected exactly 1 non-expired artifact named $ARTIFACT_NAME in run $ARTIFACT_RUN_ID, found $ARTIFACT_COUNT"
+            exit 1
+          fi
+          echo "Validation passed for run $ARTIFACT_RUN_ID"
+
+      - name: Download build artifacts from previous run
+        if: ${{ inputs.artifact_run_id }}
+        uses: actions/download-artifact@v4
+        with:
+          name: propulsiontwin-${{ needs.validate-tag.outputs.version }}
+          run-id: ${{ inputs.artifact_run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: dist
 
       - name: Run Twine validation
         run: uv run --with twine twine check dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}.tar.gz
@@ -220,39 +319,32 @@ jobs:
         run: uv pip install --python /tmp/testpypi-env/bin/python --index-url https://test.pypi.org/simple/ --no-deps propulsiontwin==0.1.2
 
       - name: Verify installed version
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import importlib.metadata; v = importlib.metadata.version('propulsiontwin'); print(f'Installed version: {v}'); assert v == '0.1.2', f'Expected 0.1.2, got {v}'"
 
       - name: Verify package location is site-packages
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import propulsiontwin; print(f'Package loaded from: {propulsiontwin.__file__}'); assert 'site-packages' in propulsiontwin.__file__, 'Package not loaded from site-packages'"
 
       - name: Verify core imports
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import propulsiontwin; import propulsiontwin.mapped_engine; import propulsiontwin.operability; import propulsiontwin.transient; print('Core imports: OK')"
 
       - name: Verify packaged maps load
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "from propulsiontwin.mapped_engine.map_data import load_pycycle_map, get_available_maps; avail = get_available_maps(); print(f'Available maps: {avail}'); [print(f'load_pycycle_map({m}): OK') for m in ['NCP01', 'LPT2269', 'HPCMap', 'HPTMap'] if load_pycycle_map(m)]"
 
       - name: Verify OpenMDAO/pyCycle absent
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -c "import importlib.util; assert importlib.util.find_spec('openmdao') is None, 'openmdao should not be present'; assert importlib.util.find_spec('pycycle') is None, 'pycycle should not be present'; print('OpenMDAO/pyCycle absence: OK')"
 
       - name: Verify CLI help works
-        working-directory: /tmp
         run: |
           /tmp/testpypi-env/bin/python -m propulsiontwin.optimization.cli --help
           /tmp/testpypi-env/bin/python -m propulsiontwin.mapped_engine.cli --help
           /tmp/testpypi-env/bin/python -m propulsiontwin.transient.cli --help
 
       - name: Verify pyCycle CLI error message
-        working-directory: /tmp
         run: |
           output=$(/tmp/testpypi-env/bin/python -m propulsiontwin.mapped_engine.cli pycycle --mach 0.8 --altitude 10000 2>&1 || true)
           echo "$output"
