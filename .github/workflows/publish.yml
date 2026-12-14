@@ -26,16 +26,22 @@ jobs:
           fetch-depth: 0
 
       - name: Validate dispatch from main
+        env:
+          GITHUB_REF: ${{ github.event.ref }}
         run: |
-          if [[ "${{ github.event.ref }}" != "refs/heads/main" ]]; then
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "::error ::Workflow dispatch must be triggered from refs/heads/main"
             exit 1
           fi
 
       - name: Parse requested tag
         id: parse_tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          tag="${{ github.event.inputs.tag }}"
+          set -euo pipefail
+          tag="$INPUT_TAG"
           echo "tag=$tag" >> $GITHUB_OUTPUT
           if ! echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error ::Tag must be in vMAJOR.MINOR.PATCH format (e.g., v0.1.2)"
@@ -44,8 +50,11 @@ jobs:
 
       - name: Verify tag exists in remote
         id: check_tag
+        env:
+          TAG: ${{ steps.parse_tag.outputs.tag }}
         run: |
-          tag="${{ steps.parse_tag.outputs.tag }}"
+          set -euo pipefail
+          tag="$TAG"
           if ! git ls-remote --tags origin | grep -q "refs/tags/${tag}$"; then
             echo "::error ::Tag '${tag}' does not exist in remote repository"
             exit 1
@@ -54,8 +63,11 @@ jobs:
 
       - name: Verify tag commit is ancestor of origin/main
         id: tag_ancestor
+        env:
+          TAG: ${{ steps.parse_tag.outputs.tag }}
         run: |
-          tag="${{ steps.parse_tag.outputs.tag }}"
+          set -euo pipefail
+          tag="$TAG"
           main_commit=$(git rev-parse origin/main)
           tag_commit=$(git rev-parse "refs/tags/${tag}")
           if [ "$tag_commit" = "$main_commit" ]; then
@@ -78,8 +90,11 @@ jobs:
 
       - name: Extract package version from tag
         id: extract_version
+        env:
+          TAG: ${{ steps.parse_tag.outputs.tag }}
         run: |
-          tag="${{ steps.parse_tag.outputs.tag }}"
+          set -euo pipefail
+          tag="$TAG"
           version="${tag#v}"
           echo "version=$version" >> $GITHUB_OUTPUT
           commit_sha=$(git rev-parse HEAD)
@@ -87,8 +102,11 @@ jobs:
 
       - name: Validate version parity with pyproject.toml
         id: version_parity_pyproject
+        env:
+          TAG_VERSION: ${{ steps.extract_version.outputs.version }}
         run: |
-          tag_version="${{ steps.extract_version.outputs.version }}"
+          set -euo pipefail
+          tag_version="$TAG_VERSION"
           pyproject_version=$(python -c "import tomllib; t=tomllib.load(open('pyproject.toml','rb')); print(t['project']['version'])")
           if [ "$tag_version" != "$pyproject_version" ]; then
             echo "::error ::Tag version ($tag_version) differs from pyproject.toml version ($pyproject_version)"
@@ -98,8 +116,11 @@ jobs:
 
       - name: Validate version parity with uv.lock
         id: version_parity_lock
+        env:
+          TAG_VERSION: ${{ steps.extract_version.outputs.version }}
         run: |
-          tag_version="${{ steps.extract_version.outputs.version }}"
+          set -euo pipefail
+          tag_version="$TAG_VERSION"
           lock_version=$(python -c "import tomllib; lock=tomllib.load(open('uv.lock','rb')); [print(p.get('version')) for p in lock.get('package',[]) if p.get('name')=='propulsiontwin']")
           if [ "$tag_version" != "$lock_version" ]; then
             echo "::error ::Tag version ($tag_version) differs from uv.lock version ($lock_version)"
@@ -109,8 +130,11 @@ jobs:
 
       - name: Validate version parity with __init__.py
         id: version_parity_init
+        env:
+          TAG_VERSION: ${{ steps.extract_version.outputs.version }}
         run: |
-          tag_version="${{ steps.extract_version.outputs.version }}"
+          set -euo pipefail
+          tag_version="$TAG_VERSION"
           init_version=$(python -c "import propulsiontwin; print(propulsiontwin.__version__)")
           if [ "$tag_version" != "$init_version" ]; then
             echo "::error ::Tag version ($tag_version) differs from __init__.py version ($init_version)"
@@ -238,7 +262,9 @@ jobs:
           path: dist
 
       - name: Run Twine validation
-        run: uv run --with twine twine check dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}-py3-none-any.whl dist/propulsiontwin-${{ needs.validate-tag.outputs.version }}.tar.gz
+        env:
+          VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: uv run --with twine twine check dist/propulsiontwin-${VERSION}-py3-none-any.whl dist/propulsiontwin-${VERSION}.tar.gz
 
       - name: Inspect wheel contents
         run: python .github/inspect_wheel.py
