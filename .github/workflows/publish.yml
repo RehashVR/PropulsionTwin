@@ -439,8 +439,6 @@ jobs:
 
       - name: Publish to Official PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
-        with:
-          repository-url: https://pypi.org/legacy/
 
       - name: Verify PyPI publication via JSON API
         run: python .github/verify_pypi_publication.py
