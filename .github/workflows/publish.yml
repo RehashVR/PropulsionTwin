@@ -349,7 +349,7 @@ jobs:
         run: uv pip install --python /tmp/testpypi-env/bin/python numpy scipy scikit-learn optuna plotly mcp pandas joblib pytest pytest-asyncio
 
       - name: Install PropulsionTwin from TestPyPI
-        run: uv pip install --python /tmp/testpypi-env/bin/python --index-url https://test.pypi.org/simple/ --no-deps propulsiontwin==0.1.2
+        run: uv pip install --python /tmp/testpypi-env/bin/python --index-url https://test.pypi.org/simple/ --no-deps --exclude-newer-package "propulsiontwin=false" propulsiontwin==0.1.2
 
       - name: Verify installed version
         run: |
